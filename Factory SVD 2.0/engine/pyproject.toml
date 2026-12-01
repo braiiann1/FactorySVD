@@ -1,0 +1,9 @@
+[project]
+name = "factorysvd"
+version = "0.1.0"
+description = "Motor de álgebra lineal numérica (SVD) para analizar fábricas de Factorio"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "matplotlib"]
+
+[tool.setuptools]
+packages = ["factorysvd"]
