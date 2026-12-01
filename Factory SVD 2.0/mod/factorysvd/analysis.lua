@@ -5,6 +5,7 @@
 
 local Model = require("model")
 local N = require("numeric")
+local I = require("i18n")
 
 local An = {}
 local abs, max, min = math.abs, math.max, math.min
@@ -87,14 +88,14 @@ function An.svd_section(model, raw, sc)
   end
   local reading = {}
   if n > raw.rank then
-    reading[#reading + 1] = string.format("Rango %d < %d procesos: hay %d dependencia(s) lineal(es) real(es) (rutas alternativas o ciclos).", raw.rank, n, n - raw.rank)
+    reading[#reading + 1] = I.s("svd.reading_rank_deps", string.format("%d", raw.rank), string.format("%d", n), string.format("%d", n - raw.rank))
   else
-    reading[#reading + 1] = string.format("Rango columna completo (%d): ninguna receta es combinacion lineal de otras; no hay rutas alternativas redundantes.", raw.rank)
+    reading[#reading + 1] = I.s("svd.reading_rank_full", string.format("%d", raw.rank))
   end
-  reading[#reading + 1] = string.format("Condicionamiento: %.3g sin escalar (depende de las unidades), %.3g equilibrado (el fiable).", raw.cond_effective, sc.cond_effective)
-  reading[#reading + 1] = string.format("Se necesitan %d de %d componentes para el 95 %% de la energia: %s", k95, #sc.S,
-    (k95 > 0.5 * #sc.S) and "la fabrica NO es comprimible en pocas direcciones." or "hay pocas direcciones dominantes.")
-  reading[#reading + 1] = "El SVD describe la estructura de la matriz; los cuellos de botella salen del diagnostico con datos reales."
+  reading[#reading + 1] = I.s("svd.reading_cond", string.format("%.3g", raw.cond_effective), string.format("%.3g", sc.cond_effective))
+  reading[#reading + 1] = I.s("svd.reading_components", string.format("%d", k95), string.format("%d", #sc.S),
+    (k95 > 0.5 * #sc.S) and I.s("svd.reading_compressible_no") or I.s("svd.reading_compressible_yes"))
+  reading[#reading + 1] = I.s("svd.reading_note")
   local sv = {}
   for k, s in ipairs(sc.S) do sv[k] = s end
   return { m = m, n = n, rank = raw.rank, tol = raw.tol, cond = raw.cond_effective, cond_scaled = sc.cond_effective,

@@ -11,7 +11,8 @@ producción/consumo A y la analiza, diagnostica y optimiza con SVD (A = UΣVᵀ)
   desequilibrios, capacidad casi saturada.
 - **Optimización** desde el panel: producción máxima posible y ampliación mínima (máquinas adicionales), verificada contra todas las restricciones.
 - **Interfaz** con Resumen, Diagnóstico, Estructura (SVD), Optimización y Avanzado (`docs/GUI.md`). El panel está pensado
-  para leerse sin saber matemáticas: primero el estado general y qué mirar, después los detalles técnicos.
+  para leerse sin saber matemáticas: primero el estado general y qué mirar, después los detalles técnicos. La interfaz y los
+  textos del análisis siguen el idioma del jugador (`locale/en` y `locale/es`): inglés principal y español si el juego está en español.
 - **Motor Python externo** (opcional): los mismos análisis más experimentos con gráficos; sirve además como referencia para validar el motor en Lua.
 
 ## La matemática, contada desde la fábrica

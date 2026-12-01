@@ -72,11 +72,48 @@ class TestContract(unittest.TestCase):
             self.assertIn(f'"{name}"', GUI, f"control.lua escucha '{name}' pero gui.lua no lo crea")
 
     def test_mod_files_present(self):
-        for f in ("info.json", "control.lua", "data.lua", "settings.lua", "export.lua", "gui.lua", "testfactory.lua", "numeric.lua", "model.lua",
+        for f in ("info.json", "control.lua", "data.lua", "settings.lua", "export.lua", "gui.lua", "i18n.lua", "testfactory.lua", "numeric.lua", "model.lua",
                   "analysis.lua", "diagnose.lua", "optimize.lua", "engine.lua", "locale/en/locale.cfg", "locale/es/locale.cfg"):
             self.assertTrue((ROOT / "mod" / "factorysvd" / f).exists(), f)
         info = json.loads((ROOT / "mod" / "factorysvd" / "info.json").read_text(encoding="utf-8"))
         self.assertEqual(info["factorio_version"], "2.1")
+
+    def test_locale_keys_are_complete_and_in_sync(self):
+        """Toda clave usada por el Lua existe en inglés y español, y ambos idiomas tienen las mismas claves."""
+        mod = ROOT / "mod" / "factorysvd"
+
+        def parse_locale(path):
+            section, out = None, {}
+            for raw in path.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1]
+                elif "=" in line and section == "factorysvd":
+                    out[line.split("=", 1)[0].strip()] = line.split("=", 1)[1]
+            return out
+
+        en = parse_locale(mod / "locale" / "en" / "locale.cfg")
+        es = parse_locale(mod / "locale" / "es" / "locale.cfg")
+
+        prefixes = r"(?:gui|summary|diag|svd|opt|adv|status|command|cat|tab|state|cause|error)"
+        used = set()
+        for f in mod.glob("*.lua"):
+            text = f.read_text(encoding="utf-8")
+            used.update(re.findall(r'I\.s\("([^"]+)"', text))
+            used.update(re.findall(r'"(' + prefixes + r'\.[a-z_0-9]+)"', text))
+        i18n = (mod / "i18n.lua").read_text(encoding="utf-8")
+        for table, prefix in (("STATE_KEYS", "state."), ("CAUSE_KEYS", "cause.")):
+            m = re.search(r"local " + table + r" = \{(.*?)\}", i18n, re.S)
+            self.assertIsNotNone(m, f"i18n.lua no define {table}")
+            for name in re.findall(r'([a-z_0-9]+) = true', m.group(1)):
+                used.add(prefix + name)
+        used = {k.replace(".", "-") for k in used}
+
+        self.assertEqual(set(en), set(es), "inglés y español no tienen las mismas claves")
+        self.assertEqual(used - set(en), set(), "faltan claves en locale/en")
+        self.assertEqual(set(en) - used, set(), "claves de locale/en sin uso en el Lua")
 
 
 if __name__ == "__main__":

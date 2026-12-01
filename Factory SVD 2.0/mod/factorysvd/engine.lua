@@ -8,12 +8,14 @@ local Model = require("model")
 local N = require("numeric")
 local An = require("analysis")
 local Dg = require("diagnose")
+local I = require("i18n")
 
 local E = {}
 local MAX_WINDOWS = 10      -- ventanas de eficiencia que se resuelven (las más recientes)
 local MAX_FINDINGS = 40
 
 local function trim(s, n)
+  if type(s) ~= "string" then return s end
   if #s > n then return s:sub(1, n) end
   return s
 end
@@ -76,7 +78,7 @@ function E.step(job, budget)
   local stage = job.stage
   if stage == "model" then
     if #job.exp.machines == 0 then
-      job.error = "No hay maquinas con receta en la fabrica."
+      job.error = I.s("error.no_machines")
       job.done = true
       return true
     end

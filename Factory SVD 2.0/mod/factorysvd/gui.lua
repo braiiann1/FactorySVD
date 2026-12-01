@@ -5,11 +5,11 @@
 -- storage.payload (esquema v1) es lo que se dibuja; opcionalmente se puede sustituir pegando un análisis
 -- generado con el motor Python externo (pestaña AVANZADO).
 --
--- La GUI está pensada para leerse sin saber matemáticas: primero el estado general y qué mirar, después los
--- detalles. Los términos técnicos (rango, condicionamiento, núcleo, precio sombra) llevan una explicación corta
--- al lado para que el panel siga siendo útil aunque no se conozca la SVD.
+-- Los textos de la interfaz y del análisis son LocalisedStrings: viven en locale/en/locale.cfg (principal y
+-- fallback) y locale/es/locale.cfg. Factorio elige el idioma de cada jugador; si falta una clave, usa el inglés.
 
 local mod_gui = require("mod-gui")
+local I = require("i18n")
 
 local M = {}
 
@@ -19,24 +19,13 @@ local COLOR = {
   dim = { r = 0.7, g = 0.7, b = 0.7 }, ok = { r = 0.5, g = 0.9, b = 0.5 }, head = { r = 1.0, g = 0.9, b = 0.6 },
 }
 local SEV_RANK = { alta = 1, media = 2, info = 3 }
-local SEV_ES = { alta = "ALTA", media = "MEDIA", info = "INFO" }
-local STATE_ES = {
-  working = "trabajando", item_ingredient_shortage = "faltan ingredientes", fluid_ingredient_shortage = "falta fluido",
-  no_ingredients = "sin ingredientes", full_output = "salida llena", no_power = "sin energía", low_power = "poca energía",
-  no_fuel = "sin combustible", disabled_by_control_behavior = "desactivada", marked_for_deconstruction = "marcada para desmontar",
-}
-local CAUSE_ES = {
-  externo = "no llega materia prima suficiente", energia = "falta energía o combustible",
-  capacidad = "capacidad insuficiente", transporte = "problema de transporte",
-  logistica = "problema de distribución", consecuencia = "consecuencia de otra escasez",
-  parcial = "producción intermitente",
-}
+local SEV_KEY = { alta = "gui.sev_high", media = "gui.sev_medium", info = "gui.sev_info" }
 local CAT_ORDER = { "cuello_de_botella", "recurso_insuficiente", "logistica", "infrautilizada", "desequilibrio", "capacidad", "eficiencia" }
-local CAT_TITLE = {
-  cuello_de_botella = "Cuellos de botella", recurso_insuficiente = "Recursos insuficientes", logistica = "Logística / distribución",
-  infrautilizada = "Máquinas infrautilizadas", desequilibrio = "Desequilibrios producción/consumo", capacidad = "Capacidad", eficiencia = "Eficiencia",
+local CAT_KEY = {
+  cuello_de_botella = "cat.bottleneck", recurso_insuficiente = "cat.insufficient", logistica = "cat.logistics",
+  infrautilizada = "cat.underused", desequilibrio = "cat.imbalance", capacidad = "cat.capacity", eficiencia = "cat.efficiency",
 }
-local NO_ANALYSIS = "Aún no hay análisis. Pulsa «Actualizar datos» (abajo): se calcula solo, dentro del juego, repartido en ticks."
+local NO_ANALYSIS = I.s("gui.no_analysis")
 local PY_HINT = "python -m factorysvd gui-payload export.json --prev export_anterior.json --maximize ITEM --target ITEM=RATE"
 
 -- ---------------------------------------------------------------- utilidades de dibujo
@@ -74,7 +63,10 @@ local function add_grid(parent, headers, rows, opts)
   end
   for _, row in ipairs(rows) do
     for i = 1, #headers do
-      local l = t.add{ type = "label", caption = tostring(row[i] == nil and "" or row[i]) }
+      local cell = row[i]
+      if cell == nil then cell = "" end
+      if type(cell) ~= "table" then cell = tostring(cell) end
+      local l = t.add{ type = "label", caption = cell }
       l.style.single_line = false
       l.style.maximal_width = (i == #headers) and (opts.last_width or 360) or (opts.width or 220)
     end
@@ -115,45 +107,51 @@ local function add_section(parent, title, hint)
 end
 
 local function age_text(tick)
-  if type(tick) ~= "number" then return "hace ?" end
-  return string.format("hace %.1f min", (game.tick - tick) / 3600)
+  if type(tick) ~= "number" then return I.s("gui.age_unknown") end
+  return I.s("gui.age_minutes", string.format("%.1f", (game.tick - tick) / 3600))
 end
 
 local function freshness()
   local p = storage.payload
-  if not p then return "Sin análisis todavía", COLOR.dim end
+  if not p then return I.s("gui.fresh_none"), COLOR.dim end
   local tick = tonumber(p.tick) or game.tick
   local mins = (game.tick - tick) / 3600
-  if mins < 1 then return "Datos recién actualizados", COLOR.ok end
-  if mins >= 10 then return string.format("Datos de hace %.0f min - conviene actualizar", mins), COLOR.media end
-  return string.format("Datos de hace %.0f min", mins), COLOR.ok
+  if mins < 1 then return I.s("gui.fresh_now"), COLOR.ok end
+  if mins >= 10 then return I.s("gui.fresh_stale", string.format("%.0f", mins)), COLOR.media end
+  return I.s("gui.fresh_min", string.format("%.0f", mins)), COLOR.ok
 end
 
 local function source_text(p)
-  return (p and p.source == "lua") and "calculado en el juego" or "importado del motor Python"
+  return I.s((p and p.source == "lua") and "gui.source_lua" or "gui.source_python")
 end
 
 local function cause_text(kind)
-  return CAUSE_ES[kind] or tostring(kind)
+  return I.cause(kind)
+end
+
+local function cat_title(cat)
+  local key = CAT_KEY[cat]
+  if key then return I.s(key) end
+  return tostring(cat)
+end
+
+local function main_cause(r)
+  local other = r.cap - r.working - r.shortage - r.blocked - r.energy
+  local best, key = r.shortage, "state.missing"
+  if r.blocked > best then best, key = r.blocked, "state.blocked" end
+  if r.energy > best then best, key = r.energy, "state.energy" end
+  if other > best then key = "state.other" end
+  return I.s(key)
 end
 
 -- ---------------------------------------------------------------- RESUMEN
-local function main_cause(r)
-  local other = r.cap - r.working - r.shortage - r.blocked - r.energy
-  local best, name = r.shortage, "faltan ingredientes"
-  if r.blocked > best then best, name = r.blocked, "salida llena" end
-  if r.energy > best then best, name = r.energy, "sin energía/combustible" end
-  if other > best then name = "otros estados" end
-  return name
-end
-
 local function render_summary(c)
   c.clear()
   local live = storage.live
   local p = storage.payload
 
-  add_text(c, "Resumen de la fábrica", { large = true, color = COLOR.head })
-  add_text(c, "Una foto rápida de cómo está trabajando la fábrica y qué conviene mirar primero.", { color = COLOR.dim })
+  add_text(c, I.s("summary.title"), { large = true, color = COLOR.head })
+  add_text(c, I.s("summary.hint"), { color = COLOR.dim })
 
   if live then
     local share = live.cap > 0 and live.working / live.cap or 0
@@ -163,50 +161,48 @@ local function render_summary(c)
     local eff_color = COLOR.dim
     if eff then eff_color = eff >= 0.85 and COLOR.ok or (eff >= 0.5 and COLOR.media or COLOR.alta) end
     add_kpi_row(c, {
-      { tostring(int(live.machines)), "máquinas con receta", COLOR.head },
-      { string.format("%.0f %%", share * 100), "capacidad trabajando ahora", share_color },
-      { eff and string.format("%.0f %%", eff * 100) or "-", "eficiencia estimada", eff_color },
-      { tostring(n_alta), "hallazgos de prioridad alta", n_alta > 0 and COLOR.alta or COLOR.ok },
+      { tostring(int(live.machines)), I.s("summary.kpi_machines"), COLOR.head },
+      { string.format("%.0f %%", share * 100), I.s("summary.kpi_share"), share_color },
+      { eff and string.format("%.0f %%", eff * 100) or "-", I.s("summary.kpi_efficiency"), eff_color },
+      { tostring(n_alta), I.s("summary.kpi_high"), n_alta > 0 and COLOR.alta or COLOR.ok },
     })
-    add_text(c, string.format("Instantánea %s - %d máquinas - capacidad instalada %.1f unidades de velocidad.",
-      age_text(live.tick), live.machines, live.cap), { color = COLOR.dim })
+    add_text(c, I.s("summary.snapshot", age_text(live.tick), tostring(live.machines), fmt(live.cap, 1)), { color = COLOR.dim })
     add_progress(c, share)
-    add_text(c, string.format("Capacidad trabajando ahora: %.0f %% (foto del instante, no un promedio).", share * 100),
-      { color = COLOR.dim })
+    add_text(c, I.s("summary.share", string.format("%.0f", share * 100)), { color = COLOR.dim })
   else
-    add_text(c, "Todavía no hay datos de la fábrica. Pulsa «Actualizar datos» (abajo): el análisis se reparte en varios ticks y no bloquea el juego.", { color = COLOR.dim })
+    add_text(c, I.s("gui.no_data"), { color = COLOR.dim })
   end
 
-  add_section(c, "Qué mirar primero", "Un resumen en lenguaje llano de lo más importante.")
+  add_section(c, I.s("summary.section_focus"), I.s("summary.section_focus_hint"))
   if p then
     local s = p.summary or {}
     if (s.n_alta or 0) > 0 then
-      add_text(c, string.format("Hay %d hallazgo(s) de prioridad alta. En «Diagnóstico» tienes la causa y la evidencia.", int(s.n_alta)), { color = COLOR.alta })
+      add_text(c, I.s("summary.high_findings", tostring(int(s.n_alta))), { color = COLOR.alta })
     else
-      add_text(c, "No hay hallazgos de prioridad alta con los datos actuales.", { color = COLOR.ok })
+      add_text(c, I.s("summary.no_high"), { color = COLOR.ok })
     end
     if s.causes and #s.causes > 0 then
-      add_text(c, "Recursos que limitan la producción:", { bold = true })
+      add_text(c, I.s("summary.limiting"), { bold = true })
       for _, cause in ipairs(s.causes) do
-        add_text(c, "  - " .. tostring(cause[1]) .. ": " .. cause_text(cause[2]), { color = COLOR.media })
+        add_text(c, I.s("summary.cause_line", tostring(cause[1]), cause_text(cause[2])), { color = COLOR.media })
       end
     else
-      add_text(c, "No se ha identificado un recurso limitante claro.", { color = COLOR.dim })
+      add_text(c, I.s("summary.no_limiting"), { color = COLOR.dim })
     end
     if s.efficiency then
-      add_text(c, string.format("Eficiencia estimada: %.1f %% de la capacidad instalada se usa de verdad (promedio por ventanas de estadísticas).", s.efficiency * 100))
+      add_text(c, I.s("summary.efficiency", string.format("%.1f", s.efficiency * 100)))
     else
-      add_text(c, "Eficiencia estimada: aún no hay ventanas de estadísticas suficientes (espera unos minutos).", { color = COLOR.dim })
+      add_text(c, I.s("summary.no_efficiency"), { color = COLOR.dim })
     end
-    add_text(c, string.format("%d procesos (recetas) y %d ítems/fluidos en el modelo. Hallazgos: %d altos, %d medios, %d informativos.",
-      int(s.processes), int(s.items), int(s.n_alta), int(s.n_media), int(s.n_info)), { color = COLOR.dim })
-    add_text(c, string.format("Análisis del tick %d (%s), %s.", int(p.tick), age_text(p.tick), source_text(p)), { color = COLOR.dim })
+    add_text(c, I.s("summary.model", tostring(int(s.processes)), tostring(int(s.items)),
+      tostring(int(s.n_alta)), tostring(int(s.n_media)), tostring(int(s.n_info))), { color = COLOR.dim })
+    add_text(c, I.s("gui.tick_source", tostring(int(p.tick)), age_text(p.tick), source_text(p)), { color = COLOR.dim })
   else
     add_text(c, NO_ANALYSIS, { color = COLOR.dim })
   end
 
   if live then
-    add_section(c, "Detalle del instante", "La foto de las máquinas en el momento del escaneo.")
+    add_section(c, I.s("summary.section_detail"), I.s("summary.section_detail_hint"))
 
     local rows = {}
     for state, cap in pairs(live.by_status) do
@@ -215,23 +211,23 @@ local function render_summary(c)
     table.sort(rows, function(a, b) return a.cap > b.cap end)
     local out = {}
     for _, r in ipairs(rows) do
-      out[#out + 1] = { STATE_ES[r.state] or r.state, r.n, fmt(r.cap, 1), fmt(100 * r.cap / math.max(live.cap, 1e-9), 0) .. " %" }
+      out[#out + 1] = { I.state(r.state), r.n, fmt(r.cap, 1), fmt(100 * r.cap / math.max(live.cap, 1e-9), 0) .. " %" }
     end
-    add_text(c, "Máquinas por estado", { bold = true })
-    add_text(c, "Capacidad = suma de velocidades de crafteo de las máquinas en ese estado.", { color = COLOR.dim })
-    add_grid(c, { "Estado", "Máquinas", "Capacidad", "% capacidad" }, out)
+    add_text(c, I.s("summary.by_state"), { bold = true })
+    add_text(c, I.s("summary.by_state_hint"), { color = COLOR.dim })
+    add_grid(c, { I.s("summary.col_state"), I.s("summary.col_machines"), I.s("summary.col_capacity"), I.s("summary.col_pct_capacity") }, out)
 
     if live.rates then
-      add_text(c, string.format("Producción y consumo recientes (ud/s, ventana de %.0f s)", live.rates.window), { bold = true })
-      add_text(c, "Solo los ítems con más movimiento; sirve para ver el ritmo real de la fábrica.", { color = COLOR.dim })
+      add_text(c, I.s("summary.rates_title", string.format("%.0f", live.rates.window)), { bold = true })
+      add_text(c, I.s("summary.rates_hint"), { color = COLOR.dim })
       local pr = {}
       for i = 1, math.max(#live.rates.produced, #live.rates.consumed) do
         local prod, cons = live.rates.produced[i], live.rates.consumed[i]
         pr[#pr + 1] = { prod and prod[1] or "", prod and fmt(prod[2], 2) or "", cons and cons[1] or "", cons and fmt(cons[2], 2) or "" }
       end
-      add_grid(c, { "Más producido", "ud/s", "Más consumido", "ud/s" }, pr)
+      add_grid(c, { I.s("summary.col_most_produced"), I.s("gui.unit_rate"), I.s("summary.col_most_consumed"), I.s("gui.unit_rate") }, pr)
     else
-      add_text(c, "Aún no hay historial de producción (se muestrea cada 30 s; espera un par de minutos).", { color = COLOR.dim })
+      add_text(c, I.s("summary.no_history"), { color = COLOR.dim })
     end
 
     local idle = {}
@@ -246,9 +242,9 @@ local function render_summary(c)
       irows[#irows + 1] = { e.name, e.r.n, fmt(e.r.cap, 1), fmt(100 * e.r.working / e.r.cap, 0) .. " %", main_cause(e.r) }
     end
     if #irows > 0 then
-      add_text(c, "Recetas con más capacidad parada", { bold = true })
-      add_text(c, "Capacidad parada = capacidad instalada que no está trabajando ahora.", { color = COLOR.dim })
-      add_grid(c, { "Receta", "Máq.", "Capacidad", "Trabajando", "Causa principal" }, irows)
+      add_text(c, I.s("summary.idle_title"), { bold = true })
+      add_text(c, I.s("summary.idle_hint"), { color = COLOR.dim })
+      add_grid(c, { I.s("summary.col_recipe"), I.s("summary.col_machines_short"), I.s("summary.col_capacity"), I.s("summary.col_working"), I.s("summary.col_main_cause") }, irows)
     end
 
     local crow = {}
@@ -258,8 +254,8 @@ local function render_summary(c)
     end
     table.sort(crow, function(a, b) return a[1] < b[1] end)
     if #crow > 0 then
-      add_text(c, "Cofres (normales y logísticos)", { bold = true })
-      add_grid(c, { "Tipo", "Cantidad", "Huecos usados", "% lleno" }, crow)
+      add_text(c, I.s("summary.chests_title"), { bold = true })
+      add_grid(c, { I.s("summary.col_type"), I.s("summary.col_qty"), I.s("summary.col_slots_used"), I.s("summary.col_pct_full") }, crow)
     end
   end
 end
@@ -271,11 +267,11 @@ local function quick_findings(live)
     if r.cap > 0 then
       local en, bl, sh = r.energy / r.cap, r.blocked / r.cap, r.shortage / r.cap
       if en >= 0.3 then
-        out[#out + 1] = { sev = "alta", w = r.cap, text = string.format("%s: %.0f %% de su capacidad sin energía/combustible.", name, en * 100) }
+        out[#out + 1] = { sev = "alta", w = r.cap, text = I.s("diag.quick_energy", name, string.format("%.0f", en * 100)) }
       elseif sh >= 0.5 then
-        out[#out + 1] = { sev = "media", w = r.cap, text = string.format("%s: %.0f %% de su capacidad sin ingredientes (la causa raíz sale en el análisis completo).", name, sh * 100) }
+        out[#out + 1] = { sev = "media", w = r.cap, text = I.s("diag.quick_shortage", name, string.format("%.0f", sh * 100)) }
       elseif bl >= 0.5 then
-        out[#out + 1] = { sev = "info", w = r.cap, text = string.format("%s: %.0f %% con la salida llena (produce más de lo que se retira).", name, bl * 100) }
+        out[#out + 1] = { sev = "info", w = r.cap, text = I.s("diag.quick_blocked", name, string.format("%.0f", bl * 100)) }
       end
     end
   end
@@ -288,31 +284,31 @@ end
 
 local function render_diag(c)
   c.clear()
-  add_text(c, "Diagnóstico: qué está frenando la fábrica", { large = true, color = COLOR.head })
-  add_text(c, "Primero los estados de las máquinas (rápido); después, las causas raíz con evidencia numérica.", { color = COLOR.dim })
-  add_text(c, "Prioridad: ALTA = actuar pronto; MEDIA = vigilar; INFO = contexto.", { color = COLOR.dim })
+  add_text(c, I.s("diag.title"), { large = true, color = COLOR.head })
+  add_text(c, I.s("diag.hint"), { color = COLOR.dim })
+  add_text(c, I.s("diag.priority_hint"), { color = COLOR.dim })
 
   local live = storage.live
   if not live then
-    add_text(c, "Todavía no hay datos. Pulsa «Actualizar datos» para recolectar la fábrica.", { color = COLOR.dim })
+    add_text(c, I.s("diag.no_data"), { color = COLOR.dim })
   else
-    add_section(c, "Vistazo rápido por estados", "Solo mira cómo están las máquinas; no necesita el análisis completo.")
+    add_section(c, I.s("diag.quick_section"), I.s("diag.quick_hint"))
     local q = quick_findings(live)
-    if #q == 0 then add_text(c, "Ningún proceso destaca por estados (energía, ingredientes o salida llena).", { color = COLOR.ok }) end
+    if #q == 0 then add_text(c, I.s("diag.quick_none"), { color = COLOR.ok }) end
     for i = 1, math.min(15, #q) do
-      add_text(c, "[" .. SEV_ES[q[i].sev] .. "] " .. q[i].text, { color = COLOR[q[i].sev] })
+      add_text(c, I.s("diag.finding_title", I.s(SEV_KEY[q[i].sev]), q[i].text), { color = COLOR[q[i].sev] })
     end
-    if #q > 15 then add_text(c, string.format("... y %d más.", #q - 15), { color = COLOR.dim }) end
+    if #q > 15 then add_text(c, I.s("diag.more", tostring(#q - 15)), { color = COLOR.dim }) end
   end
 
-  add_section(c, "Diagnóstico completo", "Causas raíz, evidencia y cadenas de causa y efecto.")
+  add_section(c, I.s("diag.full_section"), I.s("diag.full_hint"))
   local p = storage.payload
   if not p or not p.diag then
     add_text(c, NO_ANALYSIS, { color = COLOR.dim })
     return
   end
-  add_text(c, "Análisis del tick " .. int(p.tick) .. " (" .. age_text(p.tick) .. ").", { color = COLOR.dim })
-  for _, n in ipairs(p.diag.notes or {}) do add_text(c, "Aviso: " .. n, { color = COLOR.dim }) end
+  add_text(c, I.s("gui.tick_age", tostring(int(p.tick)), age_text(p.tick)), { color = COLOR.dim })
+  for _, n in ipairs(p.diag.notes or {}) do add_text(c, I.s("diag.note", I.d(n)), { color = COLOR.dim }) end
   local any = false
   for _, cat in ipairs(CAT_ORDER) do
     local group = {}
@@ -321,32 +317,32 @@ local function render_diag(c)
     end
     if #group > 0 then
       any = true
-      add_text(c, CAT_TITLE[cat] .. " (" .. #group .. ")", { bold = true, color = COLOR.head })
+      add_text(c, I.s("diag.group_title", cat_title(cat), tostring(#group)), { bold = true, color = COLOR.head })
       for _, f in ipairs(group) do
-        local sev = SEV_ES[f.s] or string.upper(tostring(f.s or "info"))
+        local sev = I.s(SEV_KEY[f.s] or "gui.sev_info")
         local col = COLOR[f.s] or COLOR.info
-        add_text(c, "[" .. sev .. "] " .. tostring(f.t), { bold = true, color = col })
-        add_text(c, tostring(f.x), { color = col })
-        for _, e in ipairs(f.e or {}) do add_text(c, "  - " .. tostring(e), { color = COLOR.dim, indent = 18 }) end
+        add_text(c, I.s("diag.finding_title", sev, I.d(f.t)), { bold = true, color = col })
+        add_text(c, I.d(f.x), { color = col })
+        for _, e in ipairs(f.e or {}) do add_text(c, I.s("gui.bullet", I.d(e)), { color = COLOR.dim, indent = 18 }) end
       end
     end
   end
-  if not any then add_text(c, "Sin hallazgos con los datos disponibles.", { color = COLOR.ok }) end
+  if not any then add_text(c, I.s("diag.no_findings"), { color = COLOR.ok }) end
   if (p.diag.omitted or 0) > 0 then
-    add_text(c, string.format("(%d hallazgos menos importantes omitidos para acotar el tamaño de la lista.)", int(p.diag.omitted)), { color = COLOR.dim })
+    add_text(c, I.s("diag.omitted", tostring(int(p.diag.omitted))), { color = COLOR.dim })
   end
   if p.diag.chains and #p.diag.chains > 0 then
-    add_text(c, "Cadenas de causa y efecto", { bold = true, color = COLOR.head })
-    add_text(c, "Se leen de izquierda a derecha: lo que falta -> lo que lo provoca -> causa raíz.", { color = COLOR.dim })
-    for _, ch in ipairs(p.diag.chains) do add_text(c, "  " .. tostring(ch), { color = COLOR.media }) end
+    add_text(c, I.s("diag.chains_title"), { bold = true, color = COLOR.head })
+    add_text(c, I.s("diag.chains_hint"), { color = COLOR.dim })
+    for _, ch in ipairs(p.diag.chains) do add_text(c, I.s("gui.indent_line", I.d(ch)), { color = COLOR.media }) end
   end
 end
 
 -- ---------------------------------------------------------------- ESTRUCTURA (SVD)
 local function render_svd(c)
   c.clear()
-  add_text(c, "Estructura de la fábrica (SVD)", { large = true, color = COLOR.head })
-  add_text(c, "La SVD descompone la matriz de producción A = U·Σ·Vᵀ. No dice qué está roto: dice cuántos procesos son independientes, qué direcciones dominan y dónde hay redundancia.", { color = COLOR.dim })
+  add_text(c, I.s("svd.title"), { large = true, color = COLOR.head })
+  add_text(c, I.s("svd.hint"), { color = COLOR.dim })
 
   local p = storage.payload
   if not p or not p.svd then
@@ -354,26 +350,26 @@ local function render_svd(c)
     return
   end
   local s = p.svd
-  add_text(c, "Análisis del tick " .. int(p.tick) .. " (" .. age_text(p.tick) .. ").", { color = COLOR.dim })
+  add_text(c, I.s("gui.tick_age", tostring(int(p.tick)), age_text(p.tick)), { color = COLOR.dim })
 
-  add_section(c, "En palabras simples", "Lo que se puede concluir sin mirar los números.")
-  for _, line in ipairs(s.reading or {}) do add_text(c, "  - " .. line) end
+  add_section(c, I.s("svd.section_words"), I.s("svd.section_words_hint"))
+  for _, line in ipairs(s.reading or {}) do add_text(c, I.s("gui.bullet", I.d(line))) end
 
-  add_section(c, "Números clave", "Las magnitudes que resumen la estructura.")
-  add_grid(c, { "Magnitud", "Valor", "Qué significa" }, {
-    { "Dimensión de A (ítems x procesos)", string.format("%d x %d", int(s.m), int(s.n)), "tamaño del problema" },
-    { "Rango numérico", string.format("%d de %d", int(s.rank), math.min(int(s.m), int(s.n))), "procesos linealmente independientes" },
-    { "Umbral numérico", string.format("%.2e", s.tol or 0), "por debajo de esto, un valor singular cuenta como cero" },
-    { "Condicionamiento sin escalar", fmt(s.cond, 1), "depende de las unidades; solo orientativo" },
-    { "Condicionamiento equilibrado (el fiable)", fmt(s.cond_scaled, 1), "cuánto amplifica errores; más bajo es mejor" },
-    { "Componentes para el 95 % de la energía", int(s.k95), "direcciones que explican casi toda la fábrica" },
-    { "Dimensión del núcleo de A (dependencias entre procesos)", int(s.null_dim), "combinaciones de procesos con efecto neto cero" },
+  add_section(c, I.s("svd.section_numbers"), I.s("svd.section_numbers_hint"))
+  add_grid(c, { I.s("svd.col_magnitude"), I.s("svd.col_value"), I.s("svd.col_meaning") }, {
+    { I.s("svd.dim_label"), string.format("%d x %d", int(s.m), int(s.n)), I.s("svd.dim_desc") },
+    { I.s("svd.rank_label"), I.s("svd.rank_value", tostring(int(s.rank)), tostring(math.min(int(s.m), int(s.n)))), I.s("svd.rank_desc") },
+    { I.s("svd.tol_label"), string.format("%.2e", s.tol or 0), I.s("svd.tol_desc") },
+    { I.s("svd.cond_label"), fmt(s.cond, 1), I.s("svd.cond_desc") },
+    { I.s("svd.cond_scaled_label"), fmt(s.cond_scaled, 1), I.s("svd.cond_scaled_desc") },
+    { I.s("svd.k95_label"), tostring(int(s.k95)), I.s("svd.k95_desc") },
+    { I.s("svd.null_label"), tostring(int(s.null_dim)), I.s("svd.null_desc") },
   })
 
-  add_section(c, "Valores singulares", "Cuanto más rápido caen, más se puede resumir la fábrica en pocas direcciones.")
+  add_section(c, I.s("svd.section_sv"), I.s("svd.section_sv_hint"))
   local sv = s.sv or {}
   if #sv == 0 then
-    add_text(c, "No hay valores singulares disponibles.", { color = COLOR.dim })
+    add_text(c, I.s("svd.no_sv"), { color = COLOR.dim })
   else
     local total = 0
     for _, v in ipairs(sv) do total = total + v * v end
@@ -382,81 +378,81 @@ local function render_svd(c)
       local v = sv[i]
       rows[#rows + 1] = { "s" .. i, string.format("%.3f", v), total > 0 and string.format("%.1f %%", 100 * v * v / total) or "-" }
     end
-    add_grid(c, { "Componente", "Valor", "Energía" }, rows)
+    add_grid(c, { I.s("svd.col_component"), I.s("svd.col_value"), I.s("svd.col_energy") }, rows)
     local all = {}
     for _, v in ipairs(sv) do all[#all + 1] = string.format("%.3f", v) end
-    add_text(c, "Todos los valores: " .. table.concat(all, "  "), { color = COLOR.info })
+    add_text(c, I.s("svd.all_values", table.concat(all, "  ")), { color = COLOR.info })
   end
 
-  add_section(c, "Componentes principales", "Cada componente agrupa ítems y procesos que suben o bajan juntos.")
+  add_section(c, I.s("svd.section_comps"), I.s("svd.section_comps_hint"))
   local comps = s.comps or {}
   if #comps == 0 then
-    add_text(c, "No hay componentes disponibles.", { color = COLOR.dim })
+    add_text(c, I.s("svd.no_comps"), { color = COLOR.dim })
   else
     for _, comp in ipairs(comps) do
-      add_text(c, string.format("Componente %d: s = %.3f (%.1f %% de la energía)", int(comp.k), comp.sigma, 100 * comp.energy),
+      add_text(c, I.s("svd.comp_title", tostring(int(comp.k)), string.format("%.3f", comp.sigma), string.format("%.1f", 100 * comp.energy)),
         { bold = true, color = COLOR.head })
       local it, pr = {}, {}
       for _, x in ipairs(comp.items or {}) do it[#it + 1] = string.format("%s (%+.2f)", x[1], x[2]) end
       for _, x in ipairs(comp.procs or {}) do pr[#pr + 1] = string.format("%s (%+.2f)", x[1], x[2]) end
-      add_text(c, "Ítems: " .. table.concat(it, ", "), { indent = 18 })
-      add_text(c, "Procesos: " .. table.concat(pr, ", "), { indent = 18 })
+      add_text(c, I.s("svd.items_line", table.concat(it, ", ")), { indent = 18 })
+      add_text(c, I.s("svd.procs_line", table.concat(pr, ", ")), { indent = 18 })
     end
   end
 
-  add_section(c, "Dependencias entre procesos (núcleo de A)", "Si hay dependencias, puedes cambiar esos procesos entre sí sin alterar el balance neto; suele indicar rutas alternativas o ciclos.")
+  add_section(c, I.s("svd.section_deps"), I.s("svd.section_deps_hint"))
   if #(s.deps or {}) == 0 then
-    add_text(c, "Ninguna: los procesos son linealmente independientes.", { color = COLOR.ok })
+    add_text(c, I.s("svd.no_deps"), { color = COLOR.ok })
   else
-    for _, d in ipairs(s.deps) do add_text(c, d, { color = COLOR.media, indent = 18 }) end
+    for _, d in ipairs(s.deps) do add_text(c, I.d(d), { color = COLOR.media, indent = 18 }) end
   end
 
-  add_section(c, "Glosario rápido", "Para leer el resto de la pestaña sin perderte.")
-  add_grid(c, { "Término", "Qué es" }, {
-    { "Rango", "número de procesos que aportan algo distinto; si es menor que el total, hay dependencias" },
-    { "Condicionamiento", "sensibilidad de la solución a pequeños errores; valores altos = solución frágil" },
-    { "Núcleo", "combinaciones de procesos que no cambian el balance neto de la fábrica" },
-    { "Componente", "dirección dominante de producción/consumo: qué ítems y procesos se mueven juntos" },
+  add_section(c, I.s("svd.section_glossary"), I.s("svd.section_glossary_hint"))
+  add_grid(c, { I.s("svd.col_term"), I.s("svd.col_what") }, {
+    { I.s("svd.glossary_rank_term"), I.s("svd.glossary_rank_desc") },
+    { I.s("svd.glossary_cond_term"), I.s("svd.glossary_cond_desc") },
+    { I.s("svd.glossary_null_term"), I.s("svd.glossary_null_desc") },
+    { I.s("svd.glossary_comp_term"), I.s("svd.glossary_comp_desc") },
   }, { width = 180, last_width = 520 })
 end
 
 -- ---------------------------------------------------------------- OPTIMIZACIÓN
 local function build_opt_form(c)
   local form = storage.opt_form or {}
-  add_text(c, "Plan de mejora", { large = true, color = COLOR.head })
-  add_text(c, "Elige un producto y un modo. «Maximizar» calcula lo máximo que puedes producir con la capacidad y las materias primas actuales. «Alcanzar objetivo» calcula cuántas máquinas faltan para llegar a una tasa concreta.", { color = COLOR.dim })
-  add_text(c, "El cálculo se hace dentro del juego y se reparte en ticks.", { color = COLOR.dim })
+  add_text(c, I.s("opt.form_title"), { large = true, color = COLOR.head })
+  add_text(c, I.s("opt.form_hint"), { color = COLOR.dim })
+  add_text(c, I.s("opt.form_hint2"), { color = COLOR.dim })
 
-  add_text(c, "1. Producto", { bold = true })
+  add_text(c, I.s("opt.step1"), { bold = true })
   local row = c.add{ type = "flow", direction = "horizontal" }
   row.style.vertical_align = "center"
   row.style.horizontal_spacing = 8
-  row.add{ type = "label", caption = "Producto:" }
+  row.add{ type = "label", caption = I.s("opt.product") }
   local picker = row.add{ type = "choose-elem-button", name = "factorysvd_opt_item", elem_type = "item" }
   if form.item then picker.elem_value = form.item end
-  add_text(c, "Elige el ítem que quieres producir más o para el que quieres fijar un objetivo.", { color = COLOR.dim })
+  add_text(c, I.s("opt.pick_item"), { color = COLOR.dim })
 
-  add_text(c, "2. Objetivo (solo para «Alcanzar objetivo»)", { bold = true })
+  add_text(c, I.s("opt.step2"), { bold = true })
   local row2 = c.add{ type = "flow", direction = "horizontal" }
   row2.style.vertical_align = "center"
   row2.style.horizontal_spacing = 8
-  row2.add{ type = "label", caption = "Tasa objetivo:" }
+  row2.add{ type = "label", caption = I.s("opt.target_rate") }
   local tf = row2.add{ type = "textfield", name = "factorysvd_opt_rate", text = form.rate or "", numeric = true,
     allow_decimal = true, allow_negative = false }
   tf.style.width = 90
-  row2.add{ type = "label", caption = "ud/s" }
-  add_text(c, "Ejemplo: 3 significa «quiero producir 3 unidades por segundo».", { color = COLOR.dim })
+  row2.add{ type = "label", caption = I.s("gui.unit_rate") }
+  add_text(c, I.s("opt.rate_example"), { color = COLOR.dim })
 
-  add_text(c, "3. Materias primas", { bold = true })
-  c.add{ type = "checkbox", name = "factorysvd_opt_limit", caption = "Limitar las materias primas a lo que llega ahora (recomendado)", state = (form.limit ~= false) }
-  add_text(c, "Si lo desmarcas, el plan supone que puedes conseguir materia prima ilimitada; sirve para ver el potencial teórico.", { color = COLOR.dim })
+  add_text(c, I.s("opt.step3"), { bold = true })
+  c.add{ type = "checkbox", name = "factorysvd_opt_limit", caption = I.s("opt.limit"), state = (form.limit ~= false) }
+  add_text(c, I.s("opt.limit_hint"), { color = COLOR.dim })
 
   local brow = c.add{ type = "flow", direction = "horizontal" }
   brow.style.horizontal_spacing = 8
-  local bmax = brow.add{ type = "button", name = "factorysvd_opt_max", caption = "Maximizar producción" }
-  bmax.tooltip = "Calcula la producción máxima posible con la capacidad y las materias primas actuales."
-  local btar = brow.add{ type = "button", name = "factorysvd_opt_target", caption = "Alcanzar objetivo" }
-  btar.tooltip = "Calcula la ampliación mínima para llegar a la tasa objetivo."
+  local bmax = brow.add{ type = "button", name = "factorysvd_opt_max", caption = I.s("opt.btn_max") }
+  bmax.tooltip = I.s("opt.btn_max_tip")
+  local btar = brow.add{ type = "button", name = "factorysvd_opt_target", caption = I.s("opt.btn_target") }
+  btar.tooltip = I.s("opt.btn_target_tip")
 end
 
 local function render_opt(c)
@@ -468,65 +464,64 @@ local function render_opt(c)
     return
   end
   if not p.opt or #p.opt == 0 then
-    add_text(c, "Todavía no has pedido ningún plan: elige un producto y pulsa uno de los botones de arriba.", { color = COLOR.dim })
+    add_text(c, I.s("opt.no_plan"), { color = COLOR.dim })
     return
   end
 
-  add_section(c, "Resultado del plan", "Del análisis del tick " .. int(p.tick) .. " (" .. age_text(p.tick) .. ").")
+  add_section(c, I.s("opt.result_section"), I.s("opt.result_hint", tostring(int(p.tick)), age_text(p.tick)))
   for _, b in ipairs(p.opt) do
     c.add{ type = "line" }
-    add_text(c, tostring(b.title), { bold = true, color = COLOR.head })
+    add_text(c, I.d(b.title), { bold = true, color = COLOR.head })
     if not b.ok then
-      add_text(c, "NO FACTIBLE (" .. tostring(b.status) .. ")", { bold = true, color = COLOR.alta })
-      add_text(c, tostring(b.msg or ""), { color = COLOR.alta })
-      add_text(c, "No se propone ninguna configuración: violaría recursos o capacidad. Prueba a desmarcar el límite de materias primas o baja el objetivo.", { color = COLOR.dim })
+      add_text(c, I.s("opt.infeasible", tostring(b.status)), { bold = true, color = COLOR.alta })
+      add_text(c, I.d(b.msg), { color = COLOR.alta })
+      add_text(c, I.s("opt.infeasible_hint"), { color = COLOR.dim })
     else
-      add_text(c, string.format("FACTIBLE - verificado contra todas las restricciones (violación máxima %.1e).", b.violation or 0),
-        { bold = true, color = COLOR.ok })
+      add_text(c, I.s("opt.feasible", string.format("%.1e", b.violation or 0)), { bold = true, color = COLOR.ok })
       if b.kind == "target" then
-        add_text(c, string.format("Ampliación mínima necesaria: %.2f unidades de velocidad en total.", b.objective or 0))
+        add_text(c, I.s("opt.target_total", string.format("%.2f", b.objective or 0)))
       elseif b.kind == "max" then
-        add_text(c, string.format("Producción máxima alcanzable: %.3f ud/s (por unidad de peso del objetivo).", b.objective or 0))
+        add_text(c, I.s("opt.max_total", string.format("%.3f", b.objective or 0)))
       end
       for _, lv in ipairs(b.levels or {}) do
-        add_text(c, "Producción de " .. tostring(lv.item), { bold = true })
-        add_grid(c, { "Nivel", "ud/s", "Qué es" }, {
-          { "Teórica", fmt(lv.theoretical, 3), "todas las máquinas al 100 %" },
-          { "Máxima posible", fmt(lv.max_possible, 3), "capacidad + materias primas" },
-          { "Real observada", fmt(lv.observed, 3), "estadísticas de producción" },
-          { "Ahora mismo", fmt(lv.snapshot, 3), "foto del instante" },
-          { "Recomendada / objetivo", fmt(lv.recommended, 3), "lo que propone el plan" },
+        add_text(c, I.s("opt.production_of", tostring(lv.item)), { bold = true })
+        add_grid(c, { I.s("opt.col_level"), I.s("gui.unit_rate"), I.s("opt.col_what") }, {
+          { I.s("opt.level_theoretical"), fmt(lv.theoretical, 3), I.s("opt.level_theoretical_desc") },
+          { I.s("opt.level_max"), fmt(lv.max_possible, 3), I.s("opt.level_max_desc") },
+          { I.s("opt.level_observed"), fmt(lv.observed, 3), I.s("opt.level_observed_desc") },
+          { I.s("opt.level_snapshot"), fmt(lv.snapshot, 3), I.s("opt.level_snapshot_desc") },
+          { I.s("opt.level_recommended"), fmt(lv.recommended, 3), I.s("opt.level_recommended_desc") },
         })
       end
       if b.machines and #b.machines > 0 then
-        add_text(c, "Máquinas adicionales", { bold = true, color = COLOR.head })
-        add_text(c, "Del tipo más rápido que ya tienes en cada proceso.", { color = COLOR.dim })
+        add_text(c, I.s("opt.machines_title"), { bold = true, color = COLOR.head })
+        add_text(c, I.s("opt.machines_hint"), { color = COLOR.dim })
         for _, m in ipairs(b.machines) do
-          add_text(c, string.format("+ %d máquina(s) para %s (%.2f unidades de velocidad; tipos actuales: %s)",
-            int(m.n), tostring(m.p), m.uv or 0, tostring(m.kinds)), { color = COLOR.media, indent = 18 })
+          add_text(c, I.s("opt.machine_line", tostring(int(m.n)), tostring(m.p), string.format("%.2f", m.uv or 0), tostring(m.kinds)),
+            { color = COLOR.media, indent = 18 })
         end
       elseif b.kind == "target" then
-        add_text(c, "La capacidad actual basta: no hacen falta máquinas adicionales.", { color = COLOR.ok })
+        add_text(c, I.s("opt.no_machines"), { color = COLOR.ok })
       end
       if b.rows and #b.rows > 0 then
-        add_text(c, "Cambios por proceso", { bold = true, color = COLOR.head })
-        add_text(c, "Ahora = capacidad trabajando en la foto; Recom. = actividad propuesta; Ampliar = unidades de velocidad nuevas.", { color = COLOR.dim })
+        add_text(c, I.s("opt.rows_title"), { bold = true, color = COLOR.head })
+        add_text(c, I.s("opt.rows_hint"), { color = COLOR.dim })
         local rows = {}
         for _, r in ipairs(b.rows) do
           rows[#rows + 1] = { r.process, fmt(r.cap, 1), fmt(r.now, 2), fmt(r.rec, 2), string.format("%+.2f", r.delta or 0),
-            (r.add or 0) > 0 and ("+" .. fmt(r.add, 2)) or "", r.why }
+            (r.add or 0) > 0 and ("+" .. fmt(r.add, 2)) or "", I.d(r.why) }
         end
-        add_grid(c, { "Proceso", "Cap.", "Ahora", "Recom.", "Dif.", "Ampliar", "Motivo" }, rows)
+        add_grid(c, { I.s("opt.col_process"), I.s("opt.col_cap"), I.s("opt.col_now"), I.s("opt.col_rec"), I.s("opt.col_delta"), I.s("opt.col_add"), I.s("opt.col_why") }, rows)
       end
       if b.binding and #b.binding > 0 then
-        add_text(c, "Qué limita la solución (precio sombra)", { bold = true, color = COLOR.head })
-        add_text(c, "Si relajaras una unidad de esa restricción, el objetivo mejoraría aproximadamente lo que indica la cifra.", { color = COLOR.dim })
+        add_text(c, I.s("opt.binding_title"), { bold = true, color = COLOR.head })
+        add_text(c, I.s("opt.binding_hint"), { color = COLOR.dim })
         for _, x in ipairs(b.binding) do
-          local kind = (x.type == "item") and "recurso" or "capacidad"
-          add_text(c, string.format("%s: %s (%.4f)", kind, tostring(x.name), x.v or 0), { color = COLOR.info, indent = 18 })
+          local kind = I.s((x.type == "item") and "opt.binding_resource" or "opt.binding_capacity")
+          add_text(c, I.s("opt.binding_line", kind, tostring(x.name), string.format("%.4f", x.v or 0)), { color = COLOR.info, indent = 18 })
         end
       end
-      add_text(c, "Un proceso a 0 significa «no hace falta para este objetivo», no «apágalo»: puede fabricar otros productos que necesitas.", { color = COLOR.dim })
+      add_text(c, I.s("opt.zero_note"), { color = COLOR.dim })
     end
   end
 end
@@ -534,33 +529,32 @@ end
 -- ---------------------------------------------------------------- AVANZADO
 local function payload_status_text()
   local p = storage.payload
-  if not p then return "No hay análisis todavía." end
-  return string.format("Análisis del tick %d (%s, %s). %d hallazgos, %d bloque(s) de optimización.",
-    int(p.tick), age_text(p.tick), (p.source == "lua") and "calculado en el juego" or "importado de Python",
-    #((p.diag or {}).findings or {}), #(p.opt or {}))
+  if not p then return I.s("adv.status_none") end
+  return I.s("adv.status", tostring(int(p.tick)), age_text(p.tick), source_text(p),
+    tostring(#((p.diag or {}).findings or {})), tostring(#(p.opt or {})))
 end
 
 local function build_data(c)
-  add_text(c, "Cómo funciona el modo automático", { large = true, color = COLOR.head })
-  add_text(c, "No hace falta pegar nada ni usar programas externos. Al pulsar «Actualizar datos» (o automáticamente cada N minutos, ajuste «FactorySVD: análisis automático» en Ajustes > Mods > Por partida) el mod recolecta la fábrica y calcula dentro del juego el SVD, la actividad real y el diagnóstico. La optimización se pide desde su pestaña.")
-  add_text(c, "1. Pulsa «Actualizar datos» o espera el análisis automático.")
-  add_text(c, "2. Mira el Resumen y el Diagnóstico.")
-  add_text(c, "3. Si quieres un plan, elige un producto en Optimización.")
-  add_text(c, "El cálculo se reparte en ticks: el juego no se bloquea. Las tasas observadas y la eficiencia necesitan unos minutos de historial (se muestrea cada 30 s y se guarda en la partida).", { color = COLOR.dim })
+  add_text(c, I.s("adv.title"), { large = true, color = COLOR.head })
+  add_text(c, I.s("adv.intro"))
+  add_text(c, I.s("adv.step1"))
+  add_text(c, I.s("adv.step2"))
+  add_text(c, I.s("adv.step3"))
+  add_text(c, I.s("adv.tick_hint"), { color = COLOR.dim })
 
   c.add{ type = "line" }
-  add_text(c, "Avanzado: cargar un análisis del motor Python externo", { bold = true, color = COLOR.head })
-  add_text(c, "Solo si quieres usar el motor Python (más análisis y experimentos). Activa «escribir también export.json» en los ajustes, ejecuta:", { color = COLOR.dim })
+  add_text(c, I.s("adv.python_title"), { bold = true, color = COLOR.head })
+  add_text(c, I.s("adv.python_hint"), { color = COLOR.dim })
   add_text(c, "  " .. PY_HINT, { color = COLOR.info })
-  add_text(c, "y pega aquí la línea de texto que imprime. El panel usará ese análisis como si lo hubiera calculado el juego.", { color = COLOR.dim })
+  add_text(c, I.s("adv.python_paste"), { color = COLOR.dim })
   local box = c.add{ type = "text-box", name = "factorysvd_paste", text = "" }
   box.word_wrap = true
   box.style.width = 700
   box.style.height = 90
   local row = c.add{ type = "flow", direction = "horizontal" }
   row.style.horizontal_spacing = 8
-  row.add{ type = "button", name = "factorysvd_apply", caption = "Aplicar análisis" }
-  row.add{ type = "button", name = "factorysvd_clear", caption = "Borrar análisis" }
+  row.add{ type = "button", name = "factorysvd_apply", caption = I.s("adv.apply") }
+  row.add{ type = "button", name = "factorysvd_clear", caption = I.s("adv.clear") }
   local st = c.add{ type = "label", name = "factorysvd_payload_status", caption = payload_status_text() }
   st.style.single_line = false
   st.style.maximal_width = 700
@@ -568,11 +562,11 @@ end
 
 -- ---------------------------------------------------------------- ventana
 local TABS = {
-  { id = "resumen", caption = "Resumen", tooltip = "Estado general y qué mirar primero." },
-  { id = "diag", caption = "Diagnóstico", tooltip = "Problemas, causas raíz y evidencia." },
-  { id = "svd", caption = "Estructura (SVD)", tooltip = "Cuántos procesos son independientes y qué direcciones dominan." },
-  { id = "opt", caption = "Optimización", tooltip = "Producción máxima o ampliación mínima para un objetivo." },
-  { id = "datos", caption = "Avanzado", tooltip = "Cómo funciona y cómo cargar un análisis del motor Python." },
+  { id = "resumen", caption = I.s("tab.summary"), tooltip = I.s("tab.summary_tip") },
+  { id = "diag", caption = I.s("tab.diag"), tooltip = I.s("tab.diag_tip") },
+  { id = "svd", caption = I.s("tab.svd"), tooltip = I.s("tab.svd_tip") },
+  { id = "opt", caption = I.s("tab.opt"), tooltip = I.s("tab.opt_tip") },
+  { id = "datos", caption = I.s("tab.advanced"), tooltip = I.s("tab.advanced_tip") },
 }
 
 local function frame_of(player)
@@ -616,14 +610,14 @@ function M.open(player)
   local bar = frame.add{ type = "flow", name = "factorysvd_bar", direction = "horizontal" }
   bar.drag_target = frame
   bar.style.horizontal_spacing = 8
-  local title = bar.add{ type = "label", caption = "FactorySVD - análisis de la fábrica", style = "frame_title" }
+  local title = bar.add{ type = "label", caption = I.s("gui.title"), style = "frame_title" }
   title.ignored_by_interaction = true
   local filler = bar.add{ type = "empty-widget", style = "draggable_space_header" }
   filler.style.horizontally_stretchable = true
   filler.style.height = 24
   filler.ignored_by_interaction = true
   bar.add{ type = "sprite-button", name = "factorysvd_close", style = "frame_action_button",
-    sprite = "utility/close_white", hovered_sprite = "utility/close_black", clicked_sprite = "utility/close_black" }
+    sprite = "utility/close", hovered_sprite = "utility/close_black", clicked_sprite = "utility/close_black" }
 
   local head = frame.add{ type = "flow", name = "factorysvd_header", direction = "horizontal" }
   head.style.vertical_align = "center"
@@ -633,10 +627,10 @@ function M.open(player)
   hs.style.font_color = COLOR.dim
   local spacer = head.add{ type = "empty-widget" }
   spacer.style.horizontally_stretchable = true
-  local hint = head.add{ type = "label", caption = "Todo se calcula dentro del juego" }
+  local hint = head.add{ type = "label", caption = I.s("gui.computed_in_game") }
   hint.style.font_color = COLOR.dim
 
-  local guide = frame.add{ type = "label", caption = "1) Pulsa «Actualizar datos»   2) Revisa Resumen y Diagnóstico   3) Pide un plan en Optimización" }
+  local guide = frame.add{ type = "label", caption = I.s("gui.guide") }
   guide.style.single_line = false
   guide.style.maximal_width = 760
   guide.style.font_color = COLOR.dim
@@ -659,8 +653,8 @@ function M.open(player)
   local bottom = frame.add{ type = "flow", name = "factorysvd_bottom", direction = "horizontal" }
   bottom.style.vertical_align = "center"
   bottom.style.horizontal_spacing = 8
-  local refresh = bottom.add{ type = "button", name = "factorysvd_refresh", caption = "Actualizar datos" }
-  refresh.tooltip = "Recolecta la fábrica y recalcula el análisis. Se reparte en ticks y no bloquea el juego."
+  local refresh = bottom.add{ type = "button", name = "factorysvd_refresh", caption = I.s("gui.refresh") }
+  refresh.tooltip = I.s("gui.refresh_tip")
   local pb = bottom.add{ type = "progressbar", name = "factorysvd_progress", value = 0 }
   pb.style.horizontally_stretchable = true
   local st = bottom.add{ type = "label", name = "factorysvd_status", caption = "" }
@@ -683,7 +677,7 @@ function M.ensure_button(player)
   local flow = mod_gui.get_button_flow(player)
   if not flow.factorysvd_toggle then
     flow.add{ type = "button", name = "factorysvd_toggle", caption = "SVD", style = mod_gui.button_style,
-      tooltip = "FactorySVD: análisis de la fábrica (Ctrl+Mayús+F)" }
+      tooltip = I.s("gui.toggle_tip") }
   end
 end
 
@@ -712,29 +706,29 @@ function M.apply_payload(player)
   if not datos then return end
   local raw = datos.factorysvd_paste.text
   if not raw or raw:match("^%s*$") then
-    M.set_status(player, "El cuadro está vacío: pega el texto generado por Python.")
+    M.set_status(player, I.s("adv.empty_box"))
     return
   end
   local ok, data = pcall(helpers.json_to_table, raw)
   if not ok or type(data) ~= "table" then
-    M.set_status(player, "JSON inválido (¿se cortó al copiar o pegar?). Genera el texto de nuevo.")
+    M.set_status(player, I.s("adv.invalid_json"))
     return
   end
   if data.v ~= 1 or type(data.svd) ~= "table" or type(data.summary) ~= "table" or type(data.diag) ~= "table" then
-    M.set_status(player, "El texto no es un análisis de FactorySVD v1 (¿versión distinta del motor?).")
+    M.set_status(player, I.s("adv.not_v1"))
     return
   end
   data.source = data.source or "python"
   storage.payload = data
   datos.factorysvd_paste.text = ""
   M.refresh(player)
-  M.set_status(player, "Análisis cargado correctamente.")
+  M.set_status(player, I.s("adv.loaded"))
 end
 
 function M.clear_payload(player)
   storage.payload = nil
   M.refresh(player)
-  M.set_status(player, "Análisis borrado.")
+  M.set_status(player, I.s("adv.cleared"))
 end
 
 return M

@@ -43,6 +43,16 @@ local function pack_recipe(recipe, cache)
   return c
 end
 
+-- Nombre de receta a partir de lo que devuelve previous_recipe. En 2.1 puede ser
+-- un nombre, un LuaRecipe o un par { name = <prototipo de receta>, quality = <prototipo> }.
+local function recipe_name(pr)
+  if type(pr) == "string" then return pr end
+  local name = pr.name
+  if type(name) == "string" then return name end
+  if name then return name.name end
+  return nil
+end
+
 -- Receta de una máquina; en hornos ociosos usa previous_recipe. Tolera que sea LuaRecipe o nombre.
 local function machine_recipe(e, force)
   local recipe = e.get_recipe()
@@ -50,8 +60,8 @@ local function machine_recipe(e, force)
   if e.type == "furnace" then
     local pr = e.previous_recipe
     if pr then
-      local name = type(pr) == "string" and pr or pr.name
-      return force.recipes[name], true
+      local name = recipe_name(pr)
+      if name then return force.recipes[name], true end
     end
   end
   return nil, false
@@ -93,8 +103,17 @@ local function add_chest(groups, e)
   if inv then
     g.slots = g.slots + #inv
     g.empty_slots = g.empty_slots + inv.count_empty_stacks()
-    for name, count in pairs(inv.get_contents()) do
-      g.contents[name] = (g.contents[name] or 0) + count
+    -- 2.1 devuelve una lista de { name, quality, count }; versiones anteriores, un diccionario.
+    for k, v in pairs(inv.get_contents()) do
+      local name, count
+      if type(k) == "string" then
+        name, count = k, v
+      elseif type(v) == "table" then
+        name, count = v.name, v.count
+      end
+      if name and type(count) == "number" then
+        g.contents[name] = (g.contents[name] or 0) + count
+      end
     end
   end
   if e.type == "logistic-container" then

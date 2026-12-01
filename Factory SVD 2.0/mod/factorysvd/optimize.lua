@@ -8,6 +8,7 @@
 
 local Model = require("model")
 local N = require("numeric")
+local I = require("i18n")
 
 local O = {}
 local INF = math.huge
@@ -17,7 +18,7 @@ local TOL = 1e-6
 local function lower_bounds(model, targets, availability)
   local kinds = Model.classify_items(model)
   for name in pairs(targets) do
-    if model.index[name] == nil then error("item desconocido en objetivos: " .. tostring(name)) end
+    if model.index[name] == nil then error("unknown item in targets: " .. tostring(name)) end
   end
   local lo = {}
   for i, name in ipairs(model.items) do
@@ -139,13 +140,13 @@ end
 --- spec = { mode = "max"|"target", items = { {nombre, valor}, ... }, availability = { nombre = ud/s } }
 --- "max": valor = peso (>0); "target": valor = objetivo ud/s (>=0).
 function O.new_job(model, obs, spec)
-  if not spec.items or #spec.items == 0 then error("indica al menos un item") end
+  if not spec.items or #spec.items == 0 then error("at least one item is required") end
   local job = { kind = spec.mode, model = model, obs = obs, spec = spec, status = "running", done = false,
                 phase = "s1", levels = {}, level_queue = {} }
   local targets, d = {}, zeros(model.m)
   if spec.mode == "max" then
     for _, p in ipairs(spec.items) do
-      if p[2] <= 0 then error("los pesos deben ser positivos") end
+      if p[2] <= 0 then error("weights must be positive") end
       targets[p[1]] = 0
     end
     job.lo = lower_bounds(model, targets, spec.availability)
@@ -266,13 +267,13 @@ local function process_rows(model, x, extra, relevant)
         end
         local why
         if extra[j] > 1e-9 then
-          why = "cuello de botella: capacidad insuficiente" .. ((#outs > 0) and (" para " .. table.concat(outs, ", ")) or "")
+          why = (#outs > 0) and I.s("opt.why_bottleneck", table.concat(outs, ", ")) or I.s("opt.why_bottleneck_generic")
         elseif d > 0 then
-          why = "debe subir" .. ((#outs > 0) and (" para producir " .. table.concat(outs, ", ")) or " (alimenta otros procesos)")
+          why = (#outs > 0) and I.s("opt.why_up", table.concat(outs, ", ")) or I.s("opt.why_up_generic")
         elseif x[j] < 1e-9 then
-          why = "no hace falta para este objetivo"
+          why = I.s("opt.why_not_needed")
         else
-          why = "puede bajar sin afectar al objetivo"
+          why = I.s("opt.why_can_lower")
         end
         rows[#rows + 1] = { process = g.label, cap = g.capacity, now = cur, rec = x[j], delta = d,
                             add = (extra[j] > 1e-9) and extra[j] or 0, why = why }
@@ -315,15 +316,26 @@ function O.block(job)
   local names, parts = {}, {}
   for _, p in ipairs(spec.items) do
     names[#names + 1] = p[1]
-    parts[#parts + 1] = string.format("%s >= %g ud/s", p[1], p[2])
+    parts[#parts + 1] = I.s("opt.target_part", p[1], string.format("%g", p[2]))
   end
-  local block = { kind = spec.mode,
-                  title = (spec.mode == "max") and ("Maximizar " .. table.concat(names, ", ")) or ("Objetivo: " .. table.concat(parts, ", ")) }
+  local title
+  if spec.mode == "max" then
+    title = I.s("opt.title_max", table.concat(names, ", "))
+  elseif #spec.items == 1 then
+    title = I.s("opt.title_target", spec.items[1][1], string.format("%g", spec.items[1][2]))
+  else
+    title = I.s("opt.title_target_multi", I.join(", ", parts))
+  end
+  local block = { kind = spec.mode, title = title }
   if job.failed then
     block.ok, block.status = false, job.status
-    block.msg = (job.status == "infeasible" and spec.mode == "target")
-      and "los objetivos no son alcanzables con las materias primas disponibles" or ("el solver termino con estado " .. tostring(job.status))
-    if job.status == "infeasible" and spec.mode == "max" then block.msg = "no existe ninguna configuracion factible con estas restricciones" end
+    if job.status == "infeasible" and spec.mode == "target" then
+      block.msg = I.s("opt.msg_target_infeasible")
+    elseif job.status == "infeasible" and spec.mode == "max" then
+      block.msg = I.s("opt.msg_max_infeasible")
+    else
+      block.msg = I.s("opt.msg_solver_status", tostring(job.status))
+    end
     return block
   end
   local x = job.x
@@ -351,7 +363,7 @@ function O.block(job)
   end
   block.ok = viol <= TOL
   block.status = block.ok and "optimal" or "invalid"
-  block.msg = block.ok and "" or "la solucion no supera la verificacion de factibilidad"
+  block.msg = block.ok and "" or I.s("opt.msg_invalid")
   if not block.ok then return block end
   block.objective, block.violation = objective, viol
   -- niveles de producción (las cuatro cantidades) por ítem

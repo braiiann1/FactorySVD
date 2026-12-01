@@ -7,7 +7,7 @@
 ![Factorio](https://img.shields.io/badge/Factorio-1.1%20%7C%202.1-orange)
 ![Lua](https://img.shields.io/badge/Lua-5.2-2C2D72?logo=lua&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Language](https://img.shields.io/badge/Language-Spanish-yellow)
+![Language](https://img.shields.io/badge/Language-English%20%7C%20Spanish-yellow)
 
 **FactorySVD** is an optimization and efficiency mod that represents a Factorio factory as a production/consumption matrix and analyzes it with singular value decomposition (SVD). From there it answers concrete questions:
 
@@ -42,7 +42,7 @@ The mod ships its own math engine in Lua, spread across ticks and persisted in t
 - **Actual activity.** Estimates which processes are really working through bounded least squares over production statistics.
 - **Root-cause diagnosis.** Bottlenecks, missing ingredients, power/fuel issues, full output, chest logistics, underutilized processes, imbalances and near-saturated capacity, each with numeric evidence.
 - **Optimization.** Maximum achievable production and minimum expansion (extra machines) via linear programming, with shadow prices and post-hoc verification of the solution.
-- **Spanish UI.** Tabbed panel with Summary, Diagnosis, Structure (SVD), Optimization and Advanced.
+- **English and Spanish UI (2.0).** The tabbed panel, diagnosis, optimization and messages follow the game language: English is the primary/fallback locale and Spanish is used when the game is in Spanish. Factory SVD 1.0.1 keeps its Spanish-only UI. Tabs: Summary, Diagnosis, Structure (SVD), Optimization and Advanced.
 - **Optional automatic analysis.** Every N minutes, configurable; it can also be triggered manually.
 - **Optional export.** Writes `script-output/factorysvd/export.json` for the Python engine and lets you paste its result back into the Advanced tab.
 - **Test factory.** A command builds a small assembler line to validate the mod in any save.

@@ -2,9 +2,10 @@
 -- MÓDULO A — Diagnóstico: cuellos de botella con causa raíz, recursos insuficientes, máquinas infrautilizadas,
 -- desequilibrios, capacidad y logística de cofres. Puerto fiel de diagnose.py (mismos umbrales y mismas reglas).
 -- El SVD describe la estructura; los cuellos de botella salen de estados de máquina, ingredientes faltantes,
--- estadísticas e inventarios. Lua puro; los textos van en ASCII/Latin-1 para la fuente de Factorio.
+-- estadísticas e inventarios. Lua puro; los textos son LocalisedStrings (es/en) que la GUI resuelve por jugador.
 
 local Model = require("model")
+local I = require("i18n")
 
 local D = {}
 local abs, max, min, ceil = math.abs, math.max, math.min, math.ceil
@@ -66,7 +67,7 @@ local function scarcity(model, exp, diag, obs)
   local inv = exp.inventories
   for _, g in ipairs(model.processes) do
     if g.missing_capacity == nil then
-      diag.notes[#diag.notes + 1] = "El export no trae 'ingredientes faltantes' (mod anterior a v0.2): no se puede atribuir la parada de las maquinas a un ingrediente concreto; se omite el analisis de causa raiz."
+      diag.notes[#diag.notes + 1] = I.s("diag.note_no_missing")
       return
     end
   end
@@ -91,21 +92,21 @@ local function scarcity(model, exp, diag, obs)
     end
     local frac = (cons_cap > 0) and (starved / cons_cap) or 0
     if #cons > 0 and starved > 0 and frac >= STARVE_FRAC then
-      local ev = { string.format("%s u.v. de maquinas sin '%s' (%.0f%% de la capacidad que lo consume)", fmt(starved), name, frac * 100) }
+      local ev = { I.s("diag.ev_starved", fmt(starved), name, string.format("%.0f", frac * 100)) }
       local stock = inv and inv_total(inv, name) or nil
       if #prod == 0 then
         if stock ~= nil and stock >= STOCK_USEFUL then
-          ev[#ev + 1] = string.format("hay %s unidades en cofres, pero las maquinas no las reciben", fmt(stock))
+          ev[#ev + 1] = I.s("diag.ev_stock_not_received", fmt(stock))
           add(diag, "logistica", frac >= 0.5 and "alta" or "media", name,
-            string.format("Hay stock de '%s' pero las maquinas consumidoras se quedan sin el: problema de distribucion (cintas/robots/inserters), no de produccion.", name), ev)
+            I.s("diag.f_stock_logistics", name), ev)
           setv(name, "logistica")
         else
           if obs and obs[name] then
-            ev[#ev + 1] = string.format("suministro observado %.2f ud/s frente a consumo %.2f ud/s", obs[name][1], obs[name][2])
+            ev[#ev + 1] = I.s("diag.ev_supply_demand", string.format("%.2f", obs[name][1]), string.format("%.2f", obs[name][2]))
           end
-          if stock ~= nil then ev[#ev + 1] = "stock en cofres: " .. fmt(stock) end
+          if stock ~= nil then ev[#ev + 1] = I.s("diag.ev_stock", fmt(stock)) end
           add(diag, "recurso_insuficiente", frac >= 0.5 and "alta" or "media", name,
-            string.format("'%s' es una entrada externa y no llega en cantidad suficiente (mineria/importacion/logistica de entrada).", name), ev)
+            I.s("diag.f_external", name), ev)
           setv(name, "externo")
         end
         info[name] = { starved = starved }
@@ -120,13 +121,13 @@ local function scarcity(model, exp, diag, obs)
           energy = energy + sum_states(g, Model.ENERGY)
         end
         work, blocked, starv_p, energy = work / pc, blocked / pc, starv_p / pc, energy / pc
-        ev[#ev + 1] = string.format("productores: %.0f%% trabajando, %.0f%% sin ingredientes, %.0f%% con salida llena, %.0f%% sin energia/combustible",
-          work * 100, starv_p * 100, blocked * 100, energy * 100)
+        ev[#ev + 1] = I.s("diag.ev_producers", string.format("%.0f", work * 100), string.format("%.0f", starv_p * 100),
+          string.format("%.0f", blocked * 100), string.format("%.0f", energy * 100))
         local kind
         if energy >= 0.2 then
           kind = "energia"
           add(diag, "cuello_de_botella", "alta", name,
-            string.format("Los productores de '%s' estan parados por energia/combustible mientras otras maquinas lo necesitan.", name), ev)
+            I.s("diag.f_energy", name), ev)
         elseif starv_p >= STARVED_PROD then
           kind = "consecuencia"
           local ups = {}
@@ -138,15 +139,15 @@ local function scarcity(model, exp, diag, obs)
           local top = top_missing(ups, nil, 3)
           local parts, names = {}, {}
           for _, t in ipairs(top) do
-            parts[#parts + 1] = string.format("%s (%s u.v.)", t[1], fmt(t[2]))
+            parts[#parts + 1] = I.s("diag.upstream_part", t[1], fmt(t[2]))
             names[#names + 1] = t[1]
           end
-          ev[#ev + 1] = "a los productores les falta: " .. table.concat(parts, ", ")
+          ev[#ev + 1] = I.s("diag.ev_upstream_missing", I.join(", ", parts))
           info[name] = { upstream = names, starved = starved }
         elseif blocked >= BLOCKED_TH then
           kind = "transporte"
           add(diag, "logistica", "alta", name,
-            string.format("Los productores de '%s' tienen la salida llena mientras sus consumidores no lo reciben: problema de transporte (cintas/inserters/prioridades).", name), ev)
+            I.s("diag.f_transport", name), ev)
         elseif work >= SATURATED then
           kind = "capacidad"
           local best = prod[1]
@@ -156,15 +157,16 @@ local function scarcity(model, exp, diag, obs)
           local g = model.processes[best]
           local add_uv = demand / model.A[i][best]
           local add_m = ceil(add_uv / g.max_speed - 1e-9)
-          ev[#ev + 1] = string.format("demanda insatisfecha ~ %.2f ud/s -> ~ %.2f u.v. mas de '%s' (~ %d maquinas de v=%g)", demand, add_uv, g.label, add_m, g.max_speed)
-          ev[#ev + 1] = "estimacion de primer orden: ampliar este proceso puede exigir ampliar los de aguas arriba (usa la pestana Optimizacion)"
+          ev[#ev + 1] = I.s("diag.ev_demand", string.format("%.2f", demand), string.format("%.2f", add_uv), g.label,
+            string.format("%d", add_m), string.format("%g", g.max_speed))
+          ev[#ev + 1] = I.s("diag.ev_first_order")
           add(diag, "cuello_de_botella", "alta", name,
-            string.format("Cuello de botella de capacidad: los productores de '%s' estan saturados y aun asi faltan unidades.", name), ev)
+            I.s("diag.f_capacity", name), ev)
           info[name] = { starved = starved, add_uv = add_uv, add_m = add_m }
         else
           kind = "parcial"
           add(diag, "cuello_de_botella", "media", name,
-            string.format("La produccion de '%s' es insuficiente o intermitente: los productores no estan saturados ni bloqueados ni sin ingredientes (revisar entrada/salida de cada maquina).", name), ev)
+            I.s("diag.f_partial", name), ev)
         end
         setv(name, kind)
         if info[name] == nil then info[name] = { starved = starved } end
@@ -190,11 +192,14 @@ local function scarcity(model, exp, diag, obs)
         cur = nxt
       end
       local root = chain[#chain]
-      local text = table.concat(chain, " <- ") .. ((verdict[root] ~= nil) and ("   [causa raiz: " .. verdict[root] .. "]") or "")
+      local chain_ls = I.join(" <- ", chain)
+      local text = (verdict[root] ~= nil)
+        and I.s("diag.chain", chain_ls, I.cause(verdict[root]))
+        or I.s("diag.chain_no_root", chain_ls)
       diag.chains[#diag.chains + 1] = text
       add(diag, "cuello_de_botella", "media", name,
-        string.format("'%s' escasea como CONSECUENCIA de una escasez aguas arriba (no anadas capacidad aqui).", name),
-        { table.concat(chain, " <- ") })
+        I.s("diag.f_consequence", name),
+        { chain_ls })
     end
   end
   diag.root_causes, diag.root_order = verdict, vorder
@@ -213,9 +218,9 @@ local function underused(model, diag, act)
       local blocked = sum_states(g, Model.BLOCKED) / cap
       local starved = sum_states(g, Model.SHORTAGE) / cap
       local energy = sum_states(g, Model.ENERGY) / cap
-      local dom, domv = "salida llena", blocked
-      if starved > domv then dom, domv = "sin ingredientes", starved end
-      if energy > domv then dom, domv = "sin energia/combustible", energy end
+      local dom_key, domv = "blocked", blocked
+      if starved > domv then dom_key, domv = "starved", starved end
+      if energy > domv then dom_key, domv = "energy", energy end
       local sts = {}
       for st, v in pairs(g.status_capacity) do sts[#sts + 1] = { st, v } end
       table.sort(sts, function(a, b)
@@ -223,44 +228,47 @@ local function underused(model, diag, act)
         return a[1] < b[1]
       end)
       local parts = {}
-      for _, t in ipairs(sts) do parts[#parts + 1] = string.format("%s=%.0f%%", t[1], t[2] / cap * 100) end
-      local ev = { string.format("ahora trabajan %.0f%% de %s u.v.; estados: %s", working * 100, fmt(cap), table.concat(parts, ", ")) }
+      for _, t in ipairs(sts) do
+        parts[#parts + 1] = I.s("diag.state_pct", I.state(t[1]), string.format("%.0f", t[2] / cap * 100))
+      end
+      local ev = { I.s("diag.ev_underused", string.format("%.0f", working * 100), fmt(cap), I.join(", ", parts)) }
       if u_obs ~= nil then
-        ev[#ev + 1] = string.format("utilizacion estimada con estadisticas: %.0f%% (~ %s u.v.)", u_obs * 100, fmt(act.x[j]))
+        ev[#ev + 1] = I.s("diag.ev_util_stats", string.format("%.0f", u_obs * 100), fmt(act.x[j]))
       elseif act ~= nil then
-        ev[#ev + 1] = "utilizacion con estadisticas: no identificable (solo produce/consume fluidos, que no se exportan)"
+        ev[#ev + 1] = I.s("diag.ev_util_unident")
       end
       local all_final = true
       for _, s in ipairs(g.products) do
         if kinds[Model.stack_key(s)] ~= "final" then all_final = false end
       end
       if energy >= 0.3 then
-        add(diag, "infrautilizada", "alta", g.label, string.format("'%s' esta parada por energia/combustible (%.0f%% de su capacidad).", g.label, energy * 100), ev, cap)
-      elseif dom == "salida llena" and blocked >= 0.3 and all_final then
+        add(diag, "infrautilizada", "alta", g.label,
+          I.s("diag.f_underused_energy", g.label, string.format("%.0f", energy * 100)), ev, cap)
+      elseif dom_key == "blocked" and blocked >= 0.3 and all_final then
         add(diag, "infrautilizada", "info", g.label,
-          string.format("'%s' tiene la salida llena (%.0f%%): su producto final no se retira (normal si ya tienes suficiente; si no, revisa el cofre/cinta de salida).", g.label, blocked * 100), ev, cap)
-      elseif dom == "salida llena" and blocked >= 0.3 then
+          I.s("diag.f_underused_blocked_final", g.label, string.format("%.0f", blocked * 100)), ev, cap)
+      elseif dom_key == "blocked" and blocked >= 0.3 then
         local extra = ""
         if u_obs ~= nil then
           local spare = cap - 1.3 * act.x[j]
           if spare >= g.max_speed then
-            extra = string.format(" Capacidad sobrante estimada ~ %d maquina(s) de v=%g (con 30%% de margen).", math.floor(spare / g.max_speed), g.max_speed)
+            extra = I.s("diag.ev_spare", string.format("%d", math.floor(spare / g.max_speed)), string.format("%g", g.max_speed))
           end
         end
         add(diag, "infrautilizada", "media", g.label,
-          string.format("'%s' esta bloqueada por salida llena (%.0f%%): produce mas de lo que se consume.%s", g.label, blocked * 100, extra), ev, cap)
-      elseif dom == "sin ingredientes" and starved >= 0.3 then
+          I.s("diag.f_underused_blocked", g.label, string.format("%.0f", blocked * 100), extra), ev, cap)
+      elseif dom_key == "starved" and starved >= 0.3 then
         local miss = top_missing(g.missing_capacity, nil, 3)
         if #miss > 0 then
           local mp = {}
-          for _, t in ipairs(miss) do mp[#mp + 1] = string.format("%s (%s u.v.)", t[1], fmt(t[2])) end
-          ev[#ev + 1] = "les falta: " .. table.concat(mp, ", ")
+          for _, t in ipairs(miss) do mp[#mp + 1] = I.s("diag.upstream_part", t[1], fmt(t[2])) end
+          ev[#ev + 1] = I.s("diag.ev_missing", I.join(", ", mp))
         end
         add(diag, "infrautilizada", "info", g.label,
-          string.format("'%s' esta parada por falta de ingredientes (%.0f%%): es consecuencia, no un exceso de capacidad.", g.label, starved * 100), ev, cap)
+          I.s("diag.f_underused_starved", g.label, string.format("%.0f", starved * 100)), ev, cap)
       else
         add(diag, "infrautilizada", "info", g.label,
-          string.format("'%s' trabaja poco (%.0f%%) sin una causa dominante en los estados.", g.label, working * 100), ev, cap)
+          I.s("diag.f_underused_other", g.label, string.format("%.0f", working * 100)), ev, cap)
       end
     end
   end
@@ -269,12 +277,12 @@ end
 -- ------------------------------------------------------------------ desequilibrios y capacidad (estadísticas)
 local function balance(model, exp, diag, obs)
   if obs == nil then
-    diag.notes[#diag.notes + 1] = "Sin dos snapshots de estadisticas (o con contadores reiniciados): no hay analisis de desequilibrios ni de saturacion observada."
+    diag.notes[#diag.notes + 1] = I.s("diag.note_no_obs")
     return
   end
   local win = (exp.stats.tick - exp.stats_prev.tick) / 60.0
   if win < SHORT_WINDOW_S then
-    diag.notes[#diag.notes + 1] = string.format("Ventana de observacion corta (%.1f s; resolucion ~ %.3f ud/s): las tasas de items lentos son poco fiables.", win, 1 / win)
+    diag.notes[#diag.notes + 1] = I.s("diag.note_short_window", string.format("%.1f", win), string.format("%.3f", 1 / win))
   end
   local pos = Model.capacity_bounds(model)
   local kinds = Model.classify_items(model)
@@ -286,29 +294,29 @@ local function balance(model, exp, diag, obs)
       local flow = max(p, c)
       if pos[i] > 0 and p / pos[i] >= NEAR_SAT and p >= IMB_ABS then
         add(diag, "capacidad", "media", name,
-          string.format("Los productores de '%s' funcionan al %.0f%% de su maximo: casi sin margen para crecer.", name, p / pos[i] * 100),
-          { string.format("produccion observada %.2f de %.2f ud/s max.", p, pos[i]) })
+          I.s("diag.f_near_sat", name, string.format("%.0f", p / pos[i] * 100)),
+          { I.s("diag.ev_near_sat", string.format("%.2f", p), string.format("%.2f", pos[i])) })
       end
       if not (kinds[name] == "final" and c == 0) and flow >= IMB_ABS and abs(p - c) / flow >= IMB_REL then
-        local ev = { string.format("producido %.3f ud/s, consumido %.3f ud/s (neto %+.3f)", p, c, p - c) }
+        local ev = { I.s("diag.ev_flow", string.format("%.3f", p), string.format("%.3f", c), string.format("%+.3f", p - c)) }
         if c > p then
           if inv then
             local stock = inv_total(inv, name)
             if stock > 0 then
-              ev[#ev + 1] = string.format("stock en cofres %s -> se agotaria en ~ %.0f min a este ritmo", fmt(stock), stock / (c - p) / 60)
+              ev[#ev + 1] = I.s("diag.ev_stock_depletion", fmt(stock), string.format("%.0f", stock / (c - p) / 60))
             else
-              ev[#ev + 1] = "stock en cofres " .. fmt(stock) .. " (vacio)"
+              ev[#ev + 1] = I.s("diag.ev_stock_empty", fmt(stock))
             end
           end
           add(diag, "desequilibrio", "media", name,
-            string.format("Se consume mas '%s' del que se produce (deficit %.2f ud/s): se esta gastando stock, o lo consume algo fuera del modelo (crafteo manual, combustible).", name, c - p), ev)
+            I.s("diag.f_deficit", name, string.format("%.2f", c - p)), ev)
         else
           if inv and invp and inv.tick > invp.tick then
             local dstock = (inv_total(inv, name) - inv_total(invp, name)) / ((inv.tick - invp.tick) / 60.0)
-            ev[#ev + 1] = string.format("variacion de stock en cofres %+.3f ud/s entre exports", dstock)
+            ev[#ev + 1] = I.s("diag.ev_stock_variation", string.format("%+.3f", dstock))
           end
           add(diag, "desequilibrio", "info", name,
-            string.format("Se produce mas '%s' del que se consume (superavit %.2f ud/s): se acumula o hay maquinas bloqueadas.", name, p - c), ev)
+            I.s("diag.f_surplus", name, string.format("%.2f", p - c)), ev)
         end
       end
     end
@@ -319,7 +327,7 @@ end
 local function chests(exp, diag)
   local inv = exp.inventories
   if not inv then
-    diag.notes[#diag.notes + 1] = "El export no incluye inventarios de cofres (mod anterior a v0.2): se omite el analisis de stock y logistica."
+    diag.notes[#diag.notes + 1] = I.s("diag.note_no_inv")
     return
   end
   local requested, held, names = {}, {}, {}
@@ -340,14 +348,14 @@ local function chests(exp, diag)
     local unmet = q - (held[it] or 0)
     if unmet > 0 then
       local supply = inv_total(inv, it, is_provider)
-      local ev = { string.format("pedido %s, en solicitantes %s, faltan %s; stock en proveedores/almacen %s", fmt(q), fmt(held[it] or 0), fmt(unmet), fmt(supply)) }
+      local ev = { I.s("diag.ev_requests", fmt(q), fmt(held[it] or 0), fmt(unmet), fmt(supply)) }
       local sev = (unmet / q >= 0.5) and "alta" or "media"
       if supply >= unmet then
         add(diag, "logistica", sev, it,
-          string.format("Los cofres solicitantes no estan cubiertos aunque hay stock de '%s' en la red: cuello logistico (robots insuficientes, cobertura o prioridades).", it), ev)
+          I.s("diag.f_chest_logistics", it), ev)
       else
         add(diag, "recurso_insuficiente", sev, it,
-          string.format("Los pedidos de '%s' no se pueden cubrir: no hay stock suficiente en proveedores/almacen (falta produccion).", it), ev)
+          I.s("diag.f_chest_insufficient", it), ev)
       end
     end
   end
@@ -355,8 +363,8 @@ local function chests(exp, diag)
     local g = inv.groups[gname]
     if g.slots > 0 and g.empty_slots / g.slots < FULL_CHEST then
       add(diag, "logistica", "media", gname,
-        string.format("Los cofres '%s' estan casi llenos (%d/%d huecos libres): riesgo de bloquear la produccion que los alimenta.", gname, g.empty_slots, g.slots),
-        { string.format("%d cofres", g.count) })
+        I.s("diag.f_chest_full", gname, string.format("%d", g.empty_slots), string.format("%d", g.slots)),
+        { I.s("diag.ev_chest_count", string.format("%d", g.count)) })
     end
   end
 end
@@ -365,13 +373,14 @@ end
 -- series = lista de { tick, efficiency, rel_residual } (una por ventana valida del historial)
 local function efficiency(diag, series)
   if #series == 0 then
-    diag.notes[#diag.notes + 1] = "No hay ventanas de >= 60 s en el historial: no se puede estudiar la evolucion de la eficiencia (mod v0.2 y partida abierta unos minutos)."
+    diag.notes[#diag.notes + 1] = I.s("diag.note_no_windows")
     return nil
   end
   local ev = {}
   for k = max(1, #series - 5), #series do
     local s = series[k]
-    ev[#ev + 1] = string.format("t=%.1f min: ef=%.1f%% (ajuste: residuo relativo %.2f)", s.tick / 3600, s.efficiency * 100, s.rel_residual)
+    ev[#ev + 1] = I.s("diag.ev_eff_window", string.format("%.1f", s.tick / 3600),
+      string.format("%.1f", s.efficiency * 100), string.format("%.2f", s.rel_residual))
   end
   local slope = nil
   if #series >= 3 then
@@ -384,15 +393,15 @@ local function efficiency(diag, series)
     local span = (series[#series].tick - series[1].tick) / 3600
     slope = per_min * 60
     if span < 120 then
-      ev[#ev + 1] = string.format("tendencia (ajuste lineal sobre %.0f min de juego): %+.2f puntos porcentuales por minuto", span, per_min * 100)
+      ev[#ev + 1] = I.s("diag.ev_trend_min", string.format("%.0f", span), string.format("%+.2f", per_min * 100))
     else
-      ev[#ev + 1] = string.format("tendencia (ajuste lineal sobre %.0f min de juego): %+.1f puntos porcentuales por hora", span, slope * 100)
+      ev[#ev + 1] = I.s("diag.ev_trend_hour", string.format("%.0f", span), string.format("%+.1f", slope * 100))
     end
   elseif #series == 2 then
-    ev[#ev + 1] = string.format("variacion entre ventanas: %+.1f puntos porcentuales", 100 * (series[2].efficiency - series[1].efficiency))
+    ev[#ev + 1] = I.s("diag.ev_eff_variation", string.format("%+.1f", 100 * (series[2].efficiency - series[1].efficiency)))
   end
-  add(diag, "eficiencia", "info", "global",
-    string.format("Eficiencia = fraccion de la capacidad instalada realmente usada: %.1f%% en la ultima ventana.", series[#series].efficiency * 100), ev)
+  add(diag, "eficiencia", "info", I.s("diag.global"),
+    I.s("diag.f_efficiency", string.format("%.1f", series[#series].efficiency * 100)), ev)
   return slope
 end
 
@@ -400,7 +409,7 @@ end
 function D.diagnose(model, exp, obs, act, series)
   local diag = { findings = {}, notes = {}, root_causes = {}, root_order = {}, chains = {} }
   if act ~= nil and act.rel_residual > 0.5 then
-    diag.notes[#diag.notes + 1] = string.format("El modelo explica mal las tasas observadas (residuo relativo %.2f): la utilizacion estimada es poco fiable.", act.rel_residual)
+    diag.notes[#diag.notes + 1] = I.s("diag.note_bad_fit", string.format("%.2f", act.rel_residual))
   end
   scarcity(model, exp, diag, obs)
   underused(model, diag, act)
@@ -411,7 +420,6 @@ function D.diagnose(model, exp, obs, act, series)
     if a.s ~= b.s then return SEV_ORDER[a.s] < SEV_ORDER[b.s] end
     if a.c ~= b.c then return a.c < b.c end
     if a.w ~= b.w then return a.w > b.w end
-    if a.t ~= b.t then return a.t < b.t end
     return a.seq < b.seq
   end)
   return diag
