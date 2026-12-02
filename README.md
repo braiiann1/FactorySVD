@@ -28,6 +28,7 @@ The mod ships its own math engine in Lua, spread across ticks and persisted in t
 - [Versions and compatibility](#versions-and-compatibility)
 - [Installation](#installation)
 - [In-game usage](#in-game-usage)
+- [In Game Screenshots](#in-game-screenshots)
 - [How it works](#how-it-works)
 - [The math in a nutshell](#the-math-in-a-nutshell)
 - [Python engine (optional)](#python-engine-optional)
@@ -89,6 +90,14 @@ You can also copy the mod folder directly (`Factory SVD 2.0/mod/factorysvd` or `
 | `/factorysvd` | Open or close the panel. |
 | `/factorysvd-export` | Export the factory to `script-output/factorysvd/export.json`. |
 | `/factorysvd-testfactory` | Build a test factory next to the player. |
+
+## In Game Screenshots
+
+Screenshots of FactorySVD running inside Factorio:
+
+| | | |
+| :---: | :---: | :---: |
+| ![In-game screenshot 1](screenshots/Screenshot%202026-11-29%20145603.jpg) | ![In-game screenshot 2](screenshots/Screenshot%202026-11-29%20152117.jpg) | ![In-game screenshot 3](screenshots/Screenshot%202026-11-29%20152136.jpg) |
 
 ## How it works
 
@@ -162,6 +171,7 @@ python -m factorysvd experiments --out experiments_out
 │   ├── engine/
 │   ├── tools/
 │   └── README.md
+├── screenshots/                       # In-game screenshots used in this README
 ├── factorysvd_1.0.1.zip               # Ready-to-install package for Factorio 1.1
 └── factorysvd_2.0.0.zip               # Ready-to-install package for Factorio 2.1
 ```

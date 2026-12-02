@@ -26,6 +26,7 @@ El mod incluye su propio motor matemático en Lua, repartido en ticks y persisti
 - [Versiones y compatibilidad](#versiones-y-compatibilidad)
 - [Instalación](#instalación)
 - [Uso en el juego](#uso-en-el-juego)
+- [Capturas del juego](#capturas-del-juego)
 - [Cómo funciona](#cómo-funciona)
 - [La idea matemática](#la-idea-matemática)
 - [Motor Python (opcional)](#motor-python-opcional)
@@ -88,6 +89,14 @@ También puedes copiar directamente la carpeta del mod (`Factory SVD 2.0/mod/fac
 | `/factorysvd` | Abre o cierra el panel. |
 | `/factorysvd-export` | Exporta la fábrica a `script-output/factorysvd/export.json`. |
 | `/factorysvd-testfactory` | Crea una fábrica de prueba junto al jugador. |
+
+## Capturas del juego
+
+Capturas de FactorySVD funcionando dentro de Factorio:
+
+| | | |
+| :---: | :---: | :---: |
+| ![Captura del juego 1](screenshots/Screenshot%202026-11-29%20145603.jpg) | ![Captura del juego 2](screenshots/Screenshot%202026-11-29%20152117.jpg) | ![Captura del juego 3](screenshots/Screenshot%202026-11-29%20152136.jpg) |
 
 ## Cómo funciona
 
@@ -161,6 +170,7 @@ python -m factorysvd experiments --out experiments_out
 │   ├── engine/
 │   ├── tools/
 │   └── README.md
+├── screenshots/                       # Capturas del juego usadas en este README
 ├── factorysvd_1.0.1.zip               # Paquete listo para instalar en Factorio 1.1
 └── factorysvd_2.0.0.zip               # Paquete listo para instalar en Factorio 2.1
 ```
