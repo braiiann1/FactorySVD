@@ -3,6 +3,8 @@
 **English** · [Español](README.es.md)
 
 > Analysis, diagnosis and optimization of Factorio factories with linear algebra (SVD), computed inside the game itself.
+> 
+<img width="627" height="627" alt="Mod image" src="https://github.com/user-attachments/assets/a54e881a-5eb9-4e63-b464-71b81400965f" />
 
 ![Factorio](https://img.shields.io/badge/Factorio-1.1%20%7C%202.1-orange)
 ![Lua](https://img.shields.io/badge/Lua-5.2-2C2D72?logo=lua&logoColor=white)
