@@ -93,7 +93,7 @@ You can also copy the mod folder directly (`Factory SVD 2.0/mod/factorysvd` or `
 
 ## In Game Screenshots
 
-Screenshots of FactorySVD running inside Factorio:
+Screenshots of FactorySVD running inside Factorio (this is from the 1.0 version of the mod):
 
 | | | |
 | :---: | :---: | :---: |
