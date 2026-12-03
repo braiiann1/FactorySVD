@@ -1,0 +1,11 @@
+{
+  "name": "factorysvd",
+  "version": "2.0.1",
+  "title": "FactorySVD",
+  "author": "FactorySVD",
+  "factorio_version": "2.1",
+  "dependencies": [
+    "base >= 2.1.0"
+  ],
+  "description": "Analiza tu fábrica con álgebra lineal (SVD) 100 % dentro del juego, sin programas externos: diagnóstico con causas raíz, eficiencia en el tiempo y optimización de la producción."
+}
